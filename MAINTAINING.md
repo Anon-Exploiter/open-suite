@@ -13,7 +13,7 @@ Fetch them once:
 ```
 ./fetch-jdk.sh       # portable Temurin JDK into jdk/  (required for a portable AppImage)
 ./fetch-zap.sh       # OWASP ZAP scan engine into engine/
-./fetch-browser.sh   # optional: the testing browser into browser/
+./fetch-browser.sh   # the testing browser into browser/  (required to package the AppImage)
 ```
 
 Pinned versions live in `tools/versions`, the single source of truth; the fetch
@@ -71,6 +71,33 @@ Test the AppImage by hand, then publish:
   `https://github.com/scottsturrock/open-suite/releases/latest/download/opensuite-x86_64.appimage`
   resolves to the new tag.
 
+### The macOS app
+
+The Mac disk image is not part of a release yet. Build it locally (below) or
+run the **macOS app** workflow (`.github/workflows/macos-app.yml`) by hand on
+GitHub: on an Apple Silicon runner it fetches the pinned JDK, engine and
+browser, runs `./package-macos.sh`, runs `tools/smoke-test-macos.sh` against the
+app (proxy over HTTP and HTTPS, a REST-started scan that must find a reflected
+XSS through the browser crawl, and no engine or browser left running once the
+app is killed), and keeps `opensuite-macos-arm64.dmg` as a workflow artifact. It
+never uploads to a release; test the image by hand and attach it yourself. Set
+`OPENSUITE_BUILD` to the release tag when packaging, so the app carries the same
+build identifier as the AppImage.
+
+To build it locally on an Apple Silicon Mac:
+
+```
+./fetch-zap.sh && ./fetch-browser.sh   # the Mac builds of the engine add-ons and Chromium
+./package-macos.sh                       # -> dist/opensuite-macos-arm64.dmg
+tools/smoke-test-macos.sh                # optional; turns on the REST API in your settings
+```
+
+The app is signed ad hoc, not with an Apple Developer ID, and is not notarised:
+users allow the first start under System Settings > Privacy & Security > Open
+Anyway. The Mac pins its own Chromium revision (`CHROMIUM_REVISION_MAC_ARM` in
+`tools/versions`), because snapshots are not built for every revision on every
+platform; bump it with the nearest `Mac_Arm` build to the Linux revision.
+
 ## Critical: AppImage portability (glibc)
 
 The AppImage must be built from the **portable Temurin JDK** in `jdk/`
@@ -123,10 +150,11 @@ entries, and traffic it only relayed for the proxy is skipped because the proxy
 recorded it already. The read position lives on the shared `ZapEngine`, so a
 second scan carries on from where the first stopped.
 
-**The testing browser is not bundled in the release.** It is large (~680 MB), so
-the release stays small. `opensuite.proxy.EmbeddedBrowser` uses a Chromium found in
-the product `browser/` folder (populated by `fetch-browser.sh`, or by the optional
-in-app download) or one already on the system `PATH`. It launches with an isolated
+**The testing browser is bundled in the release.** Scans that crawl with a
+browser need it, so `package-appimage.sh` refuses to build without it and packs
+it under `usr/lib/browser`. `opensuite.proxy.EmbeddedBrowser` uses the Chromium
+found in the product `browser/` folder (populated by `fetch-browser.sh`; a plain
+jar run without one offers an in-app download) or one already on the system `PATH`. It launches with an isolated
 profile under `~/.opensuite/browser`, pointed at the proxy
 (`--proxy-server=http://127.0.0.1:<port>`) and trusting the proxy CA, so TLS
 interception works with nothing to configure. It is launched with its own window
@@ -244,13 +272,16 @@ box, and it is the release tag.
 
 ## Known limitations and scope
 
-- **Linux x86_64 only.** The release is a single x86_64 Linux AppImage; there are no
-  Windows, macOS or ARM builds. The code is portable Java, but the packaging, the
-  bundled runtime and the AppImage target are x86_64 Linux.
+- **Linux x86_64 and Apple Silicon macOS only.** The release is an x86_64 Linux
+  AppImage; an arm64 macOS disk image can be built (see above) but is not yet
+  published. There are no Windows, Intel Mac or Linux ARM builds. The code is
+  portable Java, but the packaging, the bundled runtime and the browser are
+  pinned per platform.
 - **The AppImage requires glibc 2.17 or newer** (see above), which covers
   mainstream distributions from roughly 2014 onward.
-- **The testing browser is a separate, optional download**, not part of the
-  release; without it Open Suite falls back to a system Chromium if one is installed.
+- **The testing browser is part of the release**, inside the AppImage. On systems
+  that restrict unprivileged user namespaces (recent Ubuntu), it starts only once
+  Settings > Tools > Browser > "Allow Open Suite's browser to run without a sandbox" is ticked.
 - **Local state lives in `~/.opensuite/`** (the extracted engine, the browser
   profile, saved settings). Deleting it returns the app to first-run behaviour.
 
